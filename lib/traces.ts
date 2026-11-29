@@ -38,7 +38,7 @@ function interpolatedPolygon(segments: TraceSegment[]): Polygon {
     left.push({ x: p.x + nx, y: p.y + ny })
     right.push({ x: p.x - nx, y: p.y - ny })
   }
-  return ring([...left, ...right.reverse()])
+  return ring([...right, ...left.reverse()])
 }
 
 /** Subtract PCB-world (X right, Y up, millimeters) drill geometry.
