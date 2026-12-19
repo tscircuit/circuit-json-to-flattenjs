@@ -1,6 +1,13 @@
 import type { Polygon } from "@flatten-js/core"
 import type { AnyCircuitElement, PcbCutout } from "circuit-json"
-import { circle, rectangle, ring, stroke, withHoles } from "./geometry"
+import {
+  circle,
+  ensureCcw,
+  rectangle,
+  ring,
+  stroke,
+  withHoles,
+} from "./geometry"
 import { getCopperLayers, spanLayers } from "./layers"
 import { nonPlatedHole, platedHole, smtPad } from "./pads"
 import { traceGeometry } from "./traces"
@@ -43,7 +50,7 @@ function cutoutGeometry(cutout: PcbCutout): Polygon[] {
         ),
       ]
     case "polygon":
-      return [ring(cutout.points)]
+      return [ensureCcw(ring(cutout.points))]
     case "path": {
       if (
         cutout.slot_length !== undefined ||
@@ -139,10 +146,10 @@ export function convertCircuitJsonToFlattenJs(
                   element.rotation,
                 )
               : element.shape === "polygon"
-                ? ring(element.points)
+                ? ensureCcw(ring(element.points))
                 : withHoles(
                     ring(element.brep_shape.outer_ring.vertices),
-                    element.brep_shape.inner_rings.map(
+                    (element.brep_shape.inner_rings ?? []).map(
                       (h: { vertices: import("./geometry").Vertex[] }) =>
                         ring(h.vertices),
                     ),
@@ -153,7 +160,7 @@ export function convertCircuitJsonToFlattenJs(
           role = "board"
           shapes = [
             element.outline?.length
-              ? ring(element.outline)
+              ? ensureCcw(ring(element.outline))
               : rectangle(element.center, element.width!, element.height!),
           ]
           break
@@ -173,7 +180,7 @@ export function convertCircuitJsonToFlattenJs(
               ? circle(element.center, element.radius)
               : element.shape === "rect"
                 ? rectangle(element.center, element.width, element.height)
-                : ring(element.outline),
+                : ensureCcw(ring(element.outline)),
           ]
           break
         case "pcb_courtyard_rect":
@@ -209,12 +216,12 @@ export function convertCircuitJsonToFlattenJs(
         case "pcb_courtyard_polygon":
           role = "courtyard"
           layers = [element.layer]
-          shapes = [ring(element.points)]
+          shapes = [ensureCcw(ring(element.points))]
           break
         case "pcb_courtyard_outline":
           role = "courtyard"
           layers = [element.layer]
-          shapes = [ring(element.outline)]
+          shapes = [ensureCcw(ring(element.outline))]
           break
       }
       if (options.roles && !options.roles.includes(role)) continue

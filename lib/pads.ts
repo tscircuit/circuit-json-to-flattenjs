@@ -1,13 +1,20 @@
 import { Vector, type Polygon } from "@flatten-js/core"
 import type { PcbPlatedHole, PcbSmtPad, PcbHole } from "circuit-json"
-import { circle, ellipse, rectangle, ring, withHoles } from "./geometry"
+import {
+  circle,
+  ellipse,
+  ensureCcw,
+  rectangle,
+  ring,
+  withHoles,
+} from "./geometry"
 
 export function smtPad(pad: PcbSmtPad): Polygon {
   switch (pad.shape) {
     case "circle":
       return circle(pad, pad.radius)
     case "polygon":
-      return ring(pad.points)
+      return ensureCcw(ring(pad.points))
     case "rect":
     case "rotated_rect":
       return rectangle(
@@ -123,7 +130,7 @@ export function platedHole(
       break
     case "hole_with_polygon_pad": {
       const rotation = hole.ccw_rotation ?? componentRotation
-      outer = ring(hole.pad_outline)
+      outer = ensureCcw(ring(hole.pad_outline))
         .rotate((rotation * Math.PI) / 180)
         .translate(new Vector(hole.x, hole.y))
       drill =

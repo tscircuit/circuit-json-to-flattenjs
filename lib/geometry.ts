@@ -136,16 +136,22 @@ export function stroke(
   return polygon
 }
 
-/** Add an interior void with winding opposite to the outer boundary. */
+/** Normalize a single-face outer boundary to CCW (FlattenJS island orientation). */
+export function ensureCcw(polygon: F.Polygon): F.Polygon {
+  const face = [...polygon.faces][0]
+  if (face && face.orientation() !== F.ORIENTATION.CCW) polygon.reverse()
+  return polygon
+}
+
+/** Add an interior void with CW winding inside a CCW outer boundary. */
 export function withHoles(
   outer: F.Polygon,
   holes: readonly F.Polygon[],
 ): F.Polygon {
-  const result = outer.clone()
-  const orientation = [...result.faces][0].orientation()
+  const result = ensureCcw(outer.clone())
   for (const hole of holes) {
     const copy = hole.clone()
-    if ([...copy.faces][0].orientation() === orientation) copy.reverse()
+    if ([...copy.faces][0].orientation() !== F.ORIENTATION.CW) copy.reverse()
     for (const face of copy.faces) result.addFace(face.shapes)
   }
   return result
