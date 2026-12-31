@@ -125,7 +125,7 @@ export function convertCircuitJsonToFlattenJs(
           break
         }
         case "pcb_trace":
-          byLayer = traceGeometry(element, stack, includeDrill)
+          byLayer = traceGeometry(element, stack, includeDrill, tolerance)
           layers = [...byLayer.keys()]
           break
         case "pcb_copper_pour":

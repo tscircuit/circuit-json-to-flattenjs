@@ -3,12 +3,23 @@ import type { LayerRef, PcbTrace } from "circuit-json"
 import { circle, ring, stroke, withHoles, positive, type XY } from "./geometry"
 import { spanLayers } from "./layers"
 
+type TaperMode = "linear" | "quadratic"
+type TaperedWireFields = {
+  start_width?: number
+  end_width?: number
+  width_interpolation_mode?: TaperMode
+}
 type TraceSegment = {
   start: XY
   end: XY
   layer: string
   startWidth: number
   endWidth: number
+  taper?: {
+    startWidth: number
+    endWidth: number
+    mode: TaperMode
+  }
 }
 const samePoint = (a: XY, b: XY) => a.x === b.x && a.y === b.y
 const unit = (x: number, y: number) => {
@@ -65,10 +76,58 @@ function subtractDrill(shape: Polygon, hole: Polygon): Polygon {
   }
 }
 
+/** Flat-capped tapered wire segment matching circuit-to-svg's taper profile.
+ * Outer ring is emitted CCW so boolean drill subtraction preserves copper.
+ */
+function taperedSegmentPolygon(
+  start: XY,
+  end: XY,
+  startWidth: number,
+  endWidth: number,
+  mode: TaperMode,
+  tolerance: number,
+): Polygon {
+  positive(startWidth, "tapered trace start_width")
+  positive(endWidth, "tapered trace end_width")
+  positive(tolerance, "curveTolerance")
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const length = Math.hypot(dx, dy)
+  const delta = Math.abs(endWidth - startWidth)
+  const steps =
+    mode === "linear" || delta === 0
+      ? 1
+      : Math.max(
+          1,
+          Math.ceil(Math.sqrt((delta / (tolerance + delta * 1e-6)) * (3 / 8))),
+        )
+  if (steps > 100000)
+    throw new Error("curveTolerance requires more than 100000 taper segments")
+  const nx = -dy / length
+  const ny = dx / length
+  const left: XY[] = []
+  const right: XY[] = []
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const u = startWidth <= endWidth ? t : 1 - t
+    const width =
+      mode === "quadratic"
+        ? Math.min(startWidth, endWidth) + delta * u * u
+        : startWidth + (endWidth - startWidth) * t
+    const halfWidth = width / 2
+    const x = start.x + dx * t
+    const y = start.y + dy * t
+    left.push({ x: x + nx * halfWidth, y: y + ny * halfWidth })
+    right.push({ x: x - nx * halfWidth, y: y - ny * halfWidth })
+  }
+  return ring([...right, ...left.reverse()])
+}
+
 export function traceGeometry(
   trace: PcbTrace,
   stack: readonly LayerRef[],
   includeDrill: boolean,
+  tolerance = 0.001,
 ): Map<string, Polygon[]> {
   const result = new Map<string, Polygon[]>()
   const drills = new Map<string, Polygon[]>()
@@ -126,12 +185,34 @@ export function traceGeometry(
     const startLayer = sharedLayers[0]
     const width = "width" in a ? a.width : "width" in b ? b.width : undefined
     if (width === undefined || samePoint(start, end)) continue
+    let taper: TraceSegment["taper"]
+    if (a.route_type === "wire") {
+      const taperWire = a as typeof a & TaperedWireFields
+      if (
+        taperWire.start_width !== undefined ||
+        taperWire.end_width !== undefined ||
+        taperWire.width_interpolation_mode !== undefined
+      ) {
+        const mode = taperWire.width_interpolation_mode
+        if (mode !== undefined && mode !== "linear" && mode !== "quadratic") {
+          throw new Error(
+            `Unsupported wire width_interpolation_mode: ${String(mode)}`,
+          )
+        }
+        taper = {
+          startWidth: taperWire.start_width ?? a.width,
+          endWidth: taperWire.end_width ?? a.width,
+          mode: mode ?? "linear",
+        }
+      }
+    }
     segments.push({
       start,
       end,
       layer: startLayer,
       startWidth: width,
       endWidth: "width" in b ? b.width : width,
+      taper,
     })
   }
   if (trace.route_thickness_mode === "interpolated") {
@@ -155,7 +236,21 @@ export function traceGeometry(
     }
     flush()
   } else
-    for (const s of segments) add(s.layer, stroke(s.start, s.end, s.startWidth))
+    for (const s of segments) {
+      add(
+        s.layer,
+        s.taper
+          ? taperedSegmentPolygon(
+              s.start,
+              s.end,
+              s.taper.startWidth,
+              s.taper.endWidth,
+              s.taper.mode,
+              tolerance,
+            )
+          : stroke(s.start, s.end, s.startWidth),
+      )
+    }
   // Drilling removes material from the adjoining wire as well as the annular pad.
   for (const [layer, holes] of drills) {
     result.set(
